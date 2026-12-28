@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"github.com/spf13/pflag"
 
@@ -12,6 +13,7 @@ import (
 
 	"github.com/Wamgleb/chartray/pkg/render"
 	"github.com/Wamgleb/chartray/pkg/source"
+	"github.com/Wamgleb/chartray/pkg/trivy"
 )
 
 // chartFlags holds the flags shared by every command that renders a chart.
@@ -19,7 +21,56 @@ type chartFlags struct {
 	src    source.Options
 	values values.Options
 	render render.Options
+
+	// trivy is set when --trivy is on; scan commands use it.
+	trivy     *trivy.Scanner
+	trivyOpts trivyFlags
 }
+
+type trivyFlags struct {
+	enabled       bool
+	binary        string
+	scanners      []string
+	offline       bool
+	ignoreUnfixed bool
+	timeout       time.Duration
+}
+
+// addTrivy registers the image scanning flags.
+func (f *chartFlags) addTrivy(fs *pflag.FlagSet) {
+	fs.BoolVar(&f.trivyOpts.enabled, "trivy", false, "also scan the chart's images with the trivy CLI")
+	fs.StringVar(&f.trivyOpts.binary, "trivy-binary", "trivy", "trivy executable")
+	fs.StringSliceVar(&f.trivyOpts.scanners, "trivy-scanners", []string{"vuln"}, "trivy scanners: vuln, secret")
+	fs.BoolVar(&f.trivyOpts.offline, "trivy-offline", false, "do not update the trivy database (use a cached one)")
+	fs.BoolVar(&f.trivyOpts.ignoreUnfixed, "trivy-ignore-unfixed", false, "hide vulnerabilities without a fix")
+	fs.DurationVar(&f.trivyOpts.timeout, "trivy-timeout", 5*time.Minute, "timeout for scanning one image")
+}
+
+// setupTrivy builds the scanner when --trivy is on.
+func (f *chartFlags) setupTrivy() error {
+	if !f.trivyOpts.enabled {
+		return nil
+	}
+	for _, s := range f.trivyOpts.scanners {
+		if s != "vuln" && s != "secret" {
+			return fmt.Errorf("--trivy-scanners: unknown scanner %q (want vuln or secret)", s)
+		}
+	}
+	sc := trivy.New(trivy.Options{
+		Binary: f.trivyOpts.binary, Scanners: f.trivyOpts.scanners, Offline: f.trivyOpts.offline,
+		IgnoreUnfixed: f.trivyOpts.ignoreUnfixed, Timeout: f.trivyOpts.timeout,
+	}, trivyRunner)
+	if trivyRunner == nil {
+		if err := sc.Available(); err != nil {
+			return err
+		}
+	}
+	f.trivy = sc
+	return nil
+}
+
+// trivyRunner is replaced in tests.
+var trivyRunner trivy.Runner
 
 func (f *chartFlags) add(fs *pflag.FlagSet) {
 	// Values, same names as helm.

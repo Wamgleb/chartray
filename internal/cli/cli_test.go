@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -228,5 +229,70 @@ func TestRulesCommand(t *testing.T) {
 	var rules []map[string]any
 	if code != ExitOK || json.Unmarshal([]byte(out), &rules) != nil || len(rules) < 30 {
 		t.Errorf("rules json: %d rules", len(rules))
+	}
+}
+
+func TestScanMarkdown(t *testing.T) {
+	out, _, code := run(t, "scan", riskyChart, "-n", "prod", "-o", "markdown", "--max-findings", "5")
+	if code != ExitOK {
+		t.Fatalf("exit %d", code)
+	}
+	for _, want := range []string{"# Chart passport: risky 0.1.0", "## Kubernetes API access", "ServiceAccount `prod/release-name-operator`", "can read Secrets, cluster-wide", "## Network exposure", "## Images", "more findings are in the JSON report"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("passport misses %q", want)
+		}
+	}
+}
+
+func TestDiffCommand(t *testing.T) {
+	out, errOut, code := run(t, "diff", basicChart, basicChart, "--new-values", riskyVals, "--fail-on", "high")
+	if code != ExitPolicy {
+		t.Fatalf("exit %d: %s", code, errOut)
+	}
+	if !strings.Contains(out, "3 new, 0 fixed") || !strings.Contains(out, "baseline → privileged") {
+		t.Errorf("diff output:\n%s", out)
+	}
+	out, _, code = run(t, "diff", basicChart, basicChart, "-o", "json")
+	if code != ExitOK || !strings.Contains(out, `"schemaVersion": "chartray.dev/diff/v1alpha1"`) {
+		t.Errorf("json diff: exit %d\n%s", code, out)
+	}
+	if _, _, code := run(t, "diff", basicChart); code != ExitError {
+		t.Errorf("one chart without versions: exit %d", code)
+	}
+}
+
+func TestScanWithFakeTrivy(t *testing.T) {
+	fixture, err := os.ReadFile(filepath.Join("..", "..", "testdata", "trivy", "nginx.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var images []string
+	trivyRunner = func(_ context.Context, _ string, args ...string) ([]byte, error) {
+		images = append(images, args[len(args)-1])
+		return fixture, nil
+	}
+	defer func() { trivyRunner = nil }()
+	out, errOut, code := run(t, "scan", basicChart, "--trivy", "-o", "json")
+	if code != ExitOK {
+		t.Fatalf("exit %d: %s", code, errOut)
+	}
+	if len(images) != 2 {
+		t.Errorf("trivy scanned %v, want nginx and busybox once each", images)
+	}
+	var rep report.Report
+	if err := json.Unmarshal([]byte(out), &rep); err != nil {
+		t.Fatal(err)
+	}
+	n := 0
+	for _, f := range rep.Findings {
+		if f.RuleID == "TRIVY-VULN" {
+			n++
+		}
+	}
+	if n != 2 {
+		t.Errorf("TRIVY-VULN findings = %d, want 2", n)
+	}
+	if _, _, code := run(t, "scan", basicChart, "--trivy", "--trivy-scanners", "license"); code != ExitError {
+		t.Errorf("unknown scanner: exit %d", code)
 	}
 }
