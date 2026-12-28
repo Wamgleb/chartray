@@ -30,6 +30,9 @@ type Report struct {
 	Summary       Summary               `json:"summary"`
 	Workloads     []Workload            `json:"workloads"`
 	Exposure      []ExposedService      `json:"exposure"`
+	Access        []Access              `json:"access"`
+	Images        []Image               `json:"images"`
+	Hooks         []Hook                `json:"hooks"`
 	Objects       []ObjectRef           `json:"objects"`
 	Findings      []finding.Finding     `json:"findings"`
 	Suppressed    []suppress.Suppressed `json:"suppressed"`
@@ -102,6 +105,42 @@ type ExposedService struct {
 	Routes []string `json:"routes,omitempty"`
 }
 
+// Access is what one ServiceAccount can do in the Kubernetes API.
+type Access struct {
+	ServiceAccount string `json:"serviceAccount"` // namespace/name
+	// InChart is false for ServiceAccounts that bindings of the chart name
+	// but the chart does not create.
+	InChart   bool     `json:"inChart"`
+	Workloads []string `json:"workloads,omitempty"`
+	// Bindings lists "Binding → Role, scope" chains.
+	Bindings []string `json:"bindings,omitempty"`
+	// Capabilities lists the dangerous things the account can do.
+	Capabilities []Capability `json:"capabilities,omitempty"`
+}
+
+// Capability is a dangerous permission class with its scope.
+type Capability struct {
+	ID       string           `json:"id"`
+	Title    string           `json:"title"`
+	Scope    string           `json:"scope"` // "cluster" or a namespace
+	Severity finding.Severity `json:"severity"`
+}
+
+// Image is a container image used by the chart.
+type Image struct {
+	Ref       string   `json:"ref"`
+	Pinned    bool     `json:"pinnedByDigest"`
+	Workloads []string `json:"workloads"`
+}
+
+// Hook is a Helm hook object.
+type Hook struct {
+	Kind     string   `json:"kind"`
+	Name     string   `json:"name"`
+	Template string   `json:"template"`
+	Events   []string `json:"events"`
+}
+
 // ObjectRef is the inventory entry for a rendered object. It never carries
 // object content, so Secret data cannot leak through it.
 type ObjectRef struct {
@@ -166,6 +205,9 @@ func New(in Input) *Report {
 		r.Workloads = append(r.Workloads, workloadOf(g, w))
 	}
 	r.Exposure = exposureOf(g)
+	r.Access = accessOf(g)
+	r.Images = ImagesOf(g)
+	r.Hooks = hooksOf(g)
 	counts := map[string]int{}
 	for s, n := range finding.CountBySeverity(r.Findings) {
 		counts[s.String()] = n
@@ -342,4 +384,99 @@ func dash(s string) string {
 		return "-"
 	}
 	return s
+}
+
+func accessOf(g *graph.Graph) []Access {
+	type key struct{ ns, name string }
+	accounts := map[key]*Access{}
+	var order []key
+	get := func(ns, name string) *Access {
+		k := key{ns, name}
+		if a, ok := accounts[k]; ok {
+			return a
+		}
+		a := &Access{ServiceAccount: ns + "/" + name, InChart: g.Find("ServiceAccount", ns, name) >= 0}
+		accounts[k] = a
+		order = append(order, k)
+		return a
+	}
+	for _, w := range g.Workloads() {
+		t, _ := graph.PodTemplate(&g.Objects[w])
+		a := get(g.NamespaceOf(w), graph.ServiceAccountName(t))
+		a.Workloads = append(a.Workloads, g.Objects[w].Kind+"/"+g.Objects[w].Name)
+	}
+	for _, b := range g.OfKind("RoleBinding", "ClusterRoleBinding") {
+		for _, s := range g.Subjects(b) {
+			if s.Kind == "ServiceAccount" {
+				get(s.Namespace, s.Name)
+			}
+		}
+	}
+	out := []Access{}
+	for _, k := range order {
+		a := accounts[k]
+		grants := analyze.GrantsFor(g, k.ns, k.name)
+		for _, gr := range grants {
+			v := gr.Via(g)
+			if !gr.Known {
+				v += " (role not in the chart, permissions unknown)"
+			}
+			a.Bindings = append(a.Bindings, v)
+		}
+		seen := map[string]bool{}
+		for _, h := range analyze.Capabilities(grants) {
+			scope := "cluster"
+			if h.Grant.Namespace != "" {
+				scope = h.Grant.Namespace
+			}
+			id := h.Cap + "@" + scope
+			if seen[id] {
+				continue
+			}
+			seen[id] = true
+			a.Capabilities = append(a.Capabilities, Capability{ID: h.Cap, Title: h.Title, Scope: scope, Severity: h.Sev})
+		}
+		if len(a.Bindings) == 0 && len(a.Workloads) == 0 {
+			continue
+		}
+		out = append(out, *a)
+	}
+	return out
+}
+
+// ImagesOf lists the unique images of the chart's workloads.
+func ImagesOf(g *graph.Graph) []Image {
+	idx := map[string]int{}
+	out := []Image{}
+	for _, w := range g.Workloads() {
+		t, _ := graph.PodTemplate(&g.Objects[w])
+		for _, c := range graph.Containers(t) {
+			img, _ := c.Spec["image"].(string)
+			if img == "" {
+				continue
+			}
+			ref := g.Objects[w].Kind + "/" + g.Objects[w].Name
+			i, ok := idx[img]
+			if !ok {
+				out = append(out, Image{Ref: img, Pinned: strings.Contains(img, "@sha256:")})
+				i = len(out) - 1
+				idx[img] = i
+			}
+			if n := len(out[i].Workloads); n == 0 || out[i].Workloads[n-1] != ref {
+				out[i].Workloads = append(out[i].Workloads, ref)
+			}
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Ref < out[j].Ref })
+	return out
+}
+
+func hooksOf(g *graph.Graph) []Hook {
+	out := []Hook{}
+	for _, o := range g.Objects {
+		if o.Hook {
+			out = append(out, Hook{Kind: o.Kind, Name: o.Name, Template: o.Template, Events: o.HookEvents})
+		}
+	}
+	return out
 }

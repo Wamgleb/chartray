@@ -508,7 +508,7 @@ func (r rbacAggregateRule) Check(g *graph.Graph) []finding.Finding {
 		ev := fmt.Sprintf("adds %d rule(s) to built-in role(s) %s", len(rules), strings.Join(targets, ", "))
 		if len(caps) > 0 {
 			sort.Strings(caps)
-			ev += "; holders " + strings.Join(caps, "; ")
+			ev += "; everyone with those roles then " + strings.Join(caps, "; ")
 		}
 		out = append(out, newFinding(m, g, role, sev, "metadata.labels", ev,
 			"Make sure everyone with the built-in role should get these permissions, or remove the aggregation label."))

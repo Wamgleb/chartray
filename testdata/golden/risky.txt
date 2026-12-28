@@ -9,7 +9,7 @@ critical CR-RBAC-002 ClusterRoleBinding/release-name-ci                 subjects
 critical CR-RBAC-002 ClusterRoleBinding/release-name-everyone           subjects[0]
          ClusterRole release-name-reader to Group system:authenticated; everyone in it can impersonate users, groups or service accounts
 critical CR-RBAC-004 ClusterRole/release-name-edit-secrets              metadata.labels
-         adds 1 rule(s) to built-in role(s) edit; holders has full control (any verb on any resource)
+         adds 1 rule(s) to built-in role(s) edit; everyone with those roles then has full control (any verb on any resource)
 high     CR-API-001  APIService/v1beta1.metrics.risky.example.com       spec.insecureSkipTLSVerify
          API metrics.risky.example.com/v1beta1 is served by Service prod/release-name-operator without TLS verification
 high     CR-NET-003  Service/prod/release-name-agent                    spec.externalIPs

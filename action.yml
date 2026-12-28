@@ -1,0 +1,120 @@
+name: chartray
+description: Security X-ray for Helm charts. Scans a chart, writes SARIF for code scanning and a chart passport to the job summary.
+author: Wamgleb
+branding:
+  icon: shield
+  color: blue
+
+inputs:
+  chart:
+    description: Chart directory, .tgz, oci:// reference, or chart name with --repo in args.
+    required: true
+  args:
+    description: Extra flags for 'chartray scan', for example "-f values.yaml --kube-version 1.31.0".
+    required: false
+    default: ""
+  fail-on:
+    description: Fail the step when a finding has this severity or higher (info, low, medium, high, critical, none).
+    required: false
+    default: high
+  sarif-file:
+    description: Where to write the SARIF report.
+    required: false
+    default: chartray.sarif
+  markdown-file:
+    description: Where to write the Markdown chart passport.
+    required: false
+    default: chartray.md
+  job-summary:
+    description: Add the passport to the job summary.
+    required: false
+    default: "true"
+  upload-sarif:
+    description: Upload the SARIF report to GitHub code scanning (needs security-events write permission).
+    required: false
+    default: "false"
+  version:
+    description: chartray version to install. Defaults to the ref this action is used at; "local" builds the action's own checkout.
+    required: false
+    default: ""
+
+outputs:
+  sarif-file:
+    description: Path of the SARIF report.
+    value: ${{ steps.scan.outputs.sarif-file }}
+  markdown-file:
+    description: Path of the Markdown passport.
+    value: ${{ steps.scan.outputs.markdown-file }}
+  exit-code:
+    description: Exit code of the scan (0 clean, 1 error, 2 findings at or above fail-on).
+    value: ${{ steps.scan.outputs.exit-code }}
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-go@v5
+      with:
+        go-version: stable
+        cache: false
+
+    - name: Install chartray
+      shell: bash
+      env:
+        VERSION: ${{ inputs.version }}
+        ACTION_REF: ${{ github.action_ref }}
+      run: |
+        set -euo pipefail
+        if [ "$VERSION" = "local" ]; then
+          (cd "$GITHUB_ACTION_PATH" && go install ./cmd/chartray)
+        else
+          v="${VERSION:-$ACTION_REF}"
+          v="${v:-latest}"
+          case "$v" in
+            *[!A-Za-z0-9._/-]*) echo "invalid version: $v" >&2; exit 1 ;;
+          esac
+          go install "github.com/Wamgleb/chartray/cmd/chartray@$v"
+        fi
+        echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+
+    - name: Scan
+      id: scan
+      shell: bash
+      env:
+        CHART: ${{ inputs.chart }}
+        ARGS: ${{ inputs.args }}
+        FAIL_ON: ${{ inputs.fail-on }}
+        SARIF: ${{ inputs.sarif-file }}
+        MARKDOWN: ${{ inputs.markdown-file }}
+        SUMMARY: ${{ inputs.job-summary }}
+      run: |
+        set -uo pipefail
+        read -r -a extra <<< "$ARGS"
+        chartray version
+        chartray scan "$CHART" "${extra[@]}" -o markdown > "$MARKDOWN" || true
+        chartray scan "$CHART" "${extra[@]}" -o sarif --fail-on "$FAIL_ON" > "$SARIF"
+        code=$?
+        {
+          echo "sarif-file=$SARIF"
+          echo "markdown-file=$MARKDOWN"
+          echo "exit-code=$code"
+        } >> "$GITHUB_OUTPUT"
+        if [ "$SUMMARY" = "true" ]; then
+          cat "$MARKDOWN" >> "$GITHUB_STEP_SUMMARY"
+        fi
+        echo "CHARTRAY_EXIT_CODE=$code" >> "$GITHUB_ENV"
+
+    - name: Upload SARIF
+      if: inputs.upload-sarif == 'true' && env.CHARTRAY_EXIT_CODE != '1'
+      uses: github/codeql-action/upload-sarif@v3
+      with:
+        sarif_file: ${{ inputs.sarif-file }}
+        category: chartray
+
+    - name: Result
+      shell: bash
+      run: |
+        case "$CHARTRAY_EXIT_CODE" in
+          0) echo "chartray: no findings at or above the fail-on severity" ;;
+          2) echo "::error::chartray found problems at or above the fail-on severity"; exit 2 ;;
+          *) echo "::error::chartray failed with exit code $CHARTRAY_EXIT_CODE"; exit "$CHARTRAY_EXIT_CODE" ;;
+        esac

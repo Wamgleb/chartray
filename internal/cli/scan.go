@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -15,6 +16,7 @@ import (
 	"github.com/Wamgleb/chartray/pkg/report"
 	"github.com/Wamgleb/chartray/pkg/source"
 	"github.com/Wamgleb/chartray/pkg/suppress"
+	"github.com/Wamgleb/chartray/pkg/trivy"
 )
 
 // now is replaced in tests.
@@ -30,6 +32,7 @@ func newScanCmd() *cobra.Command {
 		writeBaseline string
 		ignoreFile    string
 		minSeverity   string
+		maxFindings   int
 	)
 	cmd := &cobra.Command{
 		Use:   "scan CHART",
@@ -44,14 +47,15 @@ name together with --repo (or repo/chart for a repository added with helm).`,
 		Example: `  chartray scan ./mychart -f values.yaml
   chartray scan oci://ghcr.io/org/charts/app --version 1.2.3 -o json
   chartray scan ./mychart -o sarif --fail-on high > chartray.sarif
+  chartray scan ./mychart -o markdown > PASSPORT.md
   chartray scan ./mychart --baseline chartray-baseline.json --ignore-file .chartray-ignore.yaml`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			format := strings.ToLower(output)
 			switch format {
-			case "table", "json", "sarif":
+			case "table", "json", "sarif", "markdown":
 			default:
-				return fmt.Errorf("unknown output format %q (want table, json or sarif)", output)
+				return fmt.Errorf("unknown output format %q (want table, json, sarif or markdown)", output)
 			}
 			var threshold *finding.Severity
 			if failOn != "" && !strings.EqualFold(failOn, "none") {
@@ -69,6 +73,9 @@ name together with --repo (or repo/chart for a repository added with helm).`,
 			if err != nil {
 				return err
 			}
+			if err := cf.setupTrivy(); err != nil {
+				return err
+			}
 			var base *suppress.Baseline
 			if baselineFile != "" {
 				if base, err = suppress.LoadBaseline(baselineFile); err != nil {
@@ -82,13 +89,11 @@ name together with --repo (or repo/chart for a repository added with helm).`,
 				}
 			}
 
-			ch, res, err := cf.load(cmd.Context(), args[0])
+			sr, err := cf.scan(cmd.Context(), args[0], an, base, ign, minSev)
 			if err != nil {
 				return err
 			}
-			g := graph.Build(res.Objects, res.Namespace)
-			all := an.Run(g)
-
+			rep, all, active, warnings := sr.report, sr.all, sr.active, sr.warnings
 			if writeBaseline != "" {
 				if err := suppress.WriteBaseline(writeBaseline, suppress.NewBaseline(all)); err != nil {
 					return fmt.Errorf("writing baseline: %w", err)
@@ -96,36 +101,14 @@ name together with --repo (or repo/chart for a repository added with helm).`,
 				fmt.Fprintf(cmd.ErrOrStderr(), "chartray: wrote %d finding(s) to baseline %s\n", len(all), writeBaseline)
 			}
 
-			active, hidden, warnings := suppress.Apply(all, base, ign, now())
-			shown := active[:0:0]
-			for _, f := range active {
-				if f.Severity >= minSev {
-					shown = append(shown, f)
-				}
-			}
-
-			md := ch.Chart.Metadata
-			rep := report.New(report.Input{
-				Tool: report.Tool{Name: "chartray", Version: Version()},
-				Chart: report.Chart{
-					Name: md.Name, Version: md.Version, AppVersion: md.AppVersion, APIVersion: md.APIVersion,
-					Ref: ch.Ref, SourceKind: string(ch.Kind), KubeVersion: md.KubeVersion, Deprecated: md.Deprecated,
-				},
-				Render:     res,
-				Graph:      g,
-				Findings:   shown,
-				Suppressed: hidden,
-				Warnings:   warnings,
-				Rules:      an.Rules(),
-				SourceBase: sourceBase(ch),
-			})
-
 			out := cmd.OutOrStdout()
 			switch format {
 			case "json":
 				err = report.WriteJSON(out, rep)
 			case "sarif":
 				err = report.WriteSARIF(out, rep)
+			case "markdown":
+				err = report.WriteMarkdown(out, rep, report.MarkdownOptions{MaxFindings: maxFindings})
 			default:
 				err = report.WriteTable(out, rep)
 			}
@@ -144,8 +127,10 @@ name together with --repo (or repo/chart for a repository added with helm).`,
 		},
 	}
 	cf.add(cmd.Flags())
+	cf.addTrivy(cmd.Flags())
 	fs := cmd.Flags()
-	fs.StringVarP(&output, "output", "o", "table", "output format: table, json or sarif")
+	fs.StringVarP(&output, "output", "o", "table", "output format: table, json, sarif or markdown (chart passport)")
+	fs.IntVar(&maxFindings, "max-findings", 0, "markdown: list at most this many findings (0 = all)")
 	fs.StringVar(&failOn, "fail-on", "none", "exit with code 2 when an unsuppressed finding has this severity or higher (info, low, medium, high, critical, none)")
 	fs.StringVar(&minSeverity, "min-severity", "info", "hide findings below this severity in the output (does not affect --fail-on)")
 	fs.StringArrayVar(&ruleFiles, "rules", nil, "extra CEL rule file (YAML), can be repeated")
@@ -170,4 +155,66 @@ func sourceBase(ch *source.Chart) string {
 		return ""
 	}
 	return filepath.ToSlash(rel)
+}
+
+type scanResult struct {
+	report   *report.Report
+	all      []finding.Finding
+	active   []finding.Finding
+	warnings []suppress.Warning
+}
+
+// scan loads, renders and analyzes one chart and builds its report.
+func (cf *chartFlags) scan(ctx context.Context, ref string, an *analyze.Analyzer, base *suppress.Baseline, ign *suppress.IgnoreFile, minSev finding.Severity) (*scanResult, error) {
+	ch, res, err := cf.load(ctx, ref)
+	if err != nil {
+		return nil, err
+	}
+	g := graph.Build(res.Objects, res.Namespace)
+	all := an.Run(g)
+	rules := an.Rules()
+	var trivyWarnings []suppress.Warning
+	if cf.trivy != nil {
+		images := report.ImagesOf(g)
+		templates := map[string]string{}
+		for _, w := range g.Workloads() {
+			t, _ := graph.PodTemplate(&g.Objects[w])
+			for _, c := range graph.Containers(t) {
+				if img, _ := c.Spec["image"].(string); img != "" && templates[img] == "" {
+					templates[img] = g.Objects[w].Template
+				}
+			}
+		}
+		tf, warns := cf.trivy.Scan(ctx, images, templates)
+		all = append(all, tf...)
+		finding.Sort(all)
+		for _, w := range warns {
+			trivyWarnings = append(trivyWarnings, suppress.Warning(w))
+		}
+		rules = append(rules, trivy.Rules()...)
+	}
+	active, hidden, warnings := suppress.Apply(all, base, ign, now())
+	warnings = append(warnings, trivyWarnings...)
+	shown := active[:0:0]
+	for _, f := range active {
+		if f.Severity >= minSev {
+			shown = append(shown, f)
+		}
+	}
+	md := ch.Chart.Metadata
+	rep := report.New(report.Input{
+		Tool: report.Tool{Name: "chartray", Version: Version()},
+		Chart: report.Chart{
+			Name: md.Name, Version: md.Version, AppVersion: md.AppVersion, APIVersion: md.APIVersion,
+			Ref: ch.Ref, SourceKind: string(ch.Kind), KubeVersion: md.KubeVersion, Deprecated: md.Deprecated,
+		},
+		Render:     res,
+		Graph:      g,
+		Findings:   shown,
+		Suppressed: hidden,
+		Warnings:   warnings,
+		Rules:      rules,
+		SourceBase: sourceBase(ch),
+	})
+	return &scanResult{report: rep, all: all, active: active, warnings: warnings}, nil
 }
