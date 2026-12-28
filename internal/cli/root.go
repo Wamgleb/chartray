@@ -70,7 +70,7 @@ analyzes the rendered objects. No cluster access is needed for 'scan'.`,
 	}
 	root.SetOut(out)
 	root.SetErr(errOut)
-	root.AddCommand(newScanCmd(), newDiffCmd(), newRenderCmd(), newRulesCmd(), newVersionCmd())
+	root.AddCommand(newScanCmd(), newAuditCmd(), newDiffCmd(), newRenderCmd(), newRulesCmd(), newVersionCmd())
 	return root
 }
 

@@ -23,20 +23,22 @@ const SchemaVersion = "chartray.dev/report/v1alpha1"
 
 // Report is the result of one scan.
 type Report struct {
-	SchemaVersion string                `json:"schemaVersion"`
-	Tool          Tool                  `json:"tool"`
-	Chart         Chart                 `json:"chart"`
-	Render        RenderInfo            `json:"render"`
-	Summary       Summary               `json:"summary"`
-	Workloads     []Workload            `json:"workloads"`
-	Exposure      []ExposedService      `json:"exposure"`
-	Access        []Access              `json:"access"`
-	Images        []Image               `json:"images"`
-	Hooks         []Hook                `json:"hooks"`
-	Objects       []ObjectRef           `json:"objects"`
-	Findings      []finding.Finding     `json:"findings"`
-	Suppressed    []suppress.Suppressed `json:"suppressed"`
-	Warnings      []suppress.Warning    `json:"warnings,omitempty"`
+	SchemaVersion string           `json:"schemaVersion"`
+	Tool          Tool             `json:"tool"`
+	Chart         Chart            `json:"chart"`
+	Render        RenderInfo       `json:"render"`
+	Summary       Summary          `json:"summary"`
+	Workloads     []Workload       `json:"workloads"`
+	Exposure      []ExposedService `json:"exposure"`
+	Access        []Access         `json:"access"`
+	Images        []Image          `json:"images"`
+	Hooks         []Hook           `json:"hooks"`
+	// Drift is set by 'chartray audit'.
+	Drift      any                   `json:"drift,omitempty"`
+	Objects    []ObjectRef           `json:"objects"`
+	Findings   []finding.Finding     `json:"findings"`
+	Suppressed []suppress.Suppressed `json:"suppressed"`
+	Warnings   []suppress.Warning    `json:"warnings,omitempty"`
 
 	rules []analyze.Meta
 	base  string

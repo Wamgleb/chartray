@@ -55,6 +55,9 @@ type Object struct {
 	HookEvents []string `json:"hookEvents,omitempty"`
 	// CRD is true when the object comes from a chart's crds/ directory.
 	CRD bool `json:"crd,omitempty"`
+	// External marks objects read from a cluster that are not part of the
+	// release, such as a ClusterRole that a binding of the chart references.
+	External bool `json:"external,omitempty"`
 
 	APIVersion string `json:"apiVersion"`
 	Kind       string `json:"kind"`
@@ -203,6 +206,12 @@ func toV1(ri any) (*release.Release, error) {
 	default:
 		return nil, fmt.Errorf("unsupported release type %T", ri)
 	}
+}
+
+// ParseManifest splits a Helm manifest stream (as stored in a release)
+// into objects. hookEvents marks every object as a hook with those events.
+func ParseManifest(stream string, hookEvents []string) ([]Object, error) {
+	return parseStream(stream, hookEvents)
 }
 
 const sourcePrefix = "# Source: "

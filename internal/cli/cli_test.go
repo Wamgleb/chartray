@@ -10,7 +10,13 @@ import (
 	"testing"
 	"time"
 
+	helmcli "helm.sh/helm/v4/pkg/cli"
+	release "helm.sh/helm/v4/pkg/release/v1"
+
+	"github.com/Wamgleb/chartray/pkg/live"
+	"github.com/Wamgleb/chartray/pkg/render"
 	"github.com/Wamgleb/chartray/pkg/report"
+	"github.com/Wamgleb/chartray/pkg/source"
 )
 
 var (
@@ -294,5 +300,58 @@ func TestScanWithFakeTrivy(t *testing.T) {
 	}
 	if _, _, code := run(t, "scan", basicChart, "--trivy", "--trivy-scanners", "license"); code != ExitError {
 		t.Errorf("unknown scanner: exit %d", code)
+	}
+}
+
+func TestAuditCommand(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("HELM_CACHE_HOME", filepath.Join(dir, "cache"))
+	ch, err := source.Load(basicChart, source.Options{}, helmcli.New())
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := render.Render(context.Background(), ch.Chart, render.Options{ReleaseName: "app", Namespace: "prod"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	objs, _ := render.ParseManifest(res.Manifest, nil)
+	var raws []map[string]any
+	for _, o := range objs {
+		md := o.Raw["metadata"].(map[string]any)
+		md["namespace"] = "prod"
+		raws = append(raws, o.Raw)
+	}
+	rel := &release.Release{Name: "app", Namespace: "prod", Version: 1, Manifest: res.Manifest, Chart: ch.Chart}
+	connectCluster = func(*helmcli.EnvSettings) (live.Cluster, error) {
+		return &live.Fake{Releases: map[string][]*release.Release{"app": {rel}}, Objects: raws[1:]}, nil
+	}
+	defer func() { connectCluster = func(s *helmcli.EnvSettings) (live.Cluster, error) { return live.Connect(s) } }()
+
+	out, errOut, code := run(t, "audit", "app", "-n", "prod", "-o", "json", "--fail-on", "critical")
+	if code != ExitOK {
+		t.Fatalf("exit %d: %s", code, errOut)
+	}
+	var rep report.Report
+	if err := json.Unmarshal([]byte(out), &rep); err != nil {
+		t.Fatal(err)
+	}
+	if rep.Chart.SourceKind != "release" || !strings.Contains(rep.Chart.Ref, "release prod/app, revision 1") || rep.Drift == nil {
+		t.Errorf("report header = %+v drift=%v", rep.Chart, rep.Drift)
+	}
+	missing := false
+	for _, f := range rep.Findings {
+		if f.RuleID == "CR-DRIFT-002" {
+			missing = true
+		}
+	}
+	if !missing {
+		t.Error("the object left out of the fake cluster is not reported missing")
+	}
+	out, _, code = run(t, "audit", "app", "-n", "prod", "--chart", basicChart, "--set", "replicaCount=4")
+	if code != ExitOK || !strings.Contains(out, "CR-DRIFT-003") {
+		t.Errorf("audit --chart: exit %d\n%s", code, out)
+	}
+	if _, _, code := run(t, "audit", "nope", "-n", "prod"); code != ExitError {
+		t.Errorf("unknown release: exit %d", code)
 	}
 }
