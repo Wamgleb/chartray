@@ -1,0 +1,23 @@
+# Scan a chart on every pull request, upload SARIF to code scanning and put
+# the chart passport in the job summary.
+name: chartray
+
+on:
+  pull_request:
+    paths: ["charts/**"]
+
+permissions:
+  contents: read
+  security-events: write # for the SARIF upload
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: Wamgleb/chartray@main # pin to a release tag once one exists
+        with:
+          chart: charts/app
+          args: -f charts/app/values-prod.yaml --kube-version 1.31.0
+          fail-on: high
+          upload-sarif: "true"

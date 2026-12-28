@@ -54,3 +54,35 @@ jobs:
           name: parity-outputs
           path: out/
           retention-days: 7
+
+  action:
+    # Runs the GitHub Action from this checkout on the test charts.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: clean chart passes with fail-on high
+        uses: ./
+        with:
+          chart: testdata/charts/basic
+          version: local
+          fail-on: high
+      - name: risky chart fails with fail-on high
+        id: risky
+        continue-on-error: true
+        uses: ./
+        with:
+          chart: testdata/charts/risky
+          args: -n prod
+          version: local
+          fail-on: high
+          sarif-file: risky.sarif
+          markdown-file: risky.md
+      - name: check the risky run
+        env:
+          CODE: ${{ steps.risky.outputs.exit-code }}
+          OUTCOME: ${{ steps.risky.outcome }}
+        run: |
+          test "$CODE" = "2" || { echo "exit code $CODE, want 2"; exit 1; }
+          test "$OUTCOME" = "failure" || { echo "outcome $OUTCOME, want failure"; exit 1; }
+          grep -q '"version": "2.1.0"' risky.sarif
+          grep -q '# Chart passport: risky' risky.md

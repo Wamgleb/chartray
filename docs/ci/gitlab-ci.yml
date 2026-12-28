@@ -1,0 +1,15 @@
+# GitLab CI: scan a chart and fail the pipeline on high or critical findings.
+# The Markdown passport and the JSON report are kept as artifacts.
+chartray:
+  image: golang:1.26
+  stage: test
+  rules:
+    - changes: ["charts/**/*"]
+  script:
+    - go install github.com/Wamgleb/chartray/cmd/chartray@main
+    - chartray scan charts/app -f charts/app/values-prod.yaml -o markdown > chartray.md
+    - chartray scan charts/app -f charts/app/values-prod.yaml -o json > chartray.json
+    - chartray scan charts/app -f charts/app/values-prod.yaml --fail-on high
+  artifacts:
+    when: always
+    paths: [chartray.md, chartray.json]

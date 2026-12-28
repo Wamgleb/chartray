@@ -19,13 +19,14 @@ It is built for two jobs at once:
 - **Pentest and review recon**: a readable report of the attack surface of a
   chart or an installed release.
 
-> **Status: pre-alpha (stage 1).** Static analysis works: rendering identical
-> to `helm template`, an object graph of the chart, 31 rules (pod security,
-> effective RBAC per workload, Services, Ingress and NetworkPolicy wiring,
-> external exposure, admission webhooks), the Pod Security Standards level of
-> every workload, and table, JSON and SARIF output. The chart passport, version
-> diff, live cluster audit and image analysis are still to come. Interfaces will
-> change.
+> **Status: pre-alpha (stage 2, heading for v0.1).** Static analysis works:
+> rendering identical to `helm template`, an object graph of the chart, 31
+> rules (pod security, effective RBAC per workload, Services, Ingress and
+> NetworkPolicy wiring, external exposure, admission webhooks), the Pod
+> Security Standards level of every workload, a Markdown chart passport,
+> security diff between chart versions, optional Trivy image scanning, and a
+> GitHub Action. The live cluster audit, image X-ray and runtime checks are
+> still to come. Interfaces will change.
 
 ## Install
 
@@ -61,6 +62,17 @@ chartray scan ./mychart -o sarif --fail-on high > chartray.sarif
 # Accept today's findings and fail only on new ones
 chartray scan ./mychart --write-baseline chartray-baseline.json
 chartray scan ./mychart --baseline chartray-baseline.json --fail-on medium
+
+# Chart passport for a wiki page or a PR comment
+chartray scan ./mychart -o markdown > PASSPORT.md
+
+# Is it safe to upgrade? New and fixed findings, access, exposure, images
+chartray diff ingress-nginx --repo https://kubernetes.github.io/ingress-nginx \
+  --old-version 4.11.0 --new-version 4.12.0 --fail-on high
+chartray diff ./chart-v1 ./chart-v2 -f values.yaml -o markdown
+
+# Add image vulnerabilities and embedded secrets from Trivy
+chartray scan ./mychart --trivy --trivy-scanners vuln,secret
 
 # List the rules
 chartray rules
@@ -104,9 +116,11 @@ All `helm template` value and rendering flags work the same way: `-f`,
 `--skip-schema-validation`, and the chart source flags (`--repo`,
 `--version`, `--devel`, `--username`, `--password`, TLS flags, `--verify`).
 
-Scan flags: `-o table|json|sarif`, `--fail-on SEVERITY`, `--min-severity
-SEVERITY` (output only), `--rules FILE` (your own CEL rules),
-`--baseline FILE`, `--write-baseline FILE`, `--ignore-file FILE`.
+Scan flags: `-o table|json|sarif|markdown`, `--fail-on SEVERITY`,
+`--min-severity SEVERITY` (output only), `--rules FILE` (your own CEL rules),
+`--baseline FILE`, `--write-baseline FILE`, `--ignore-file FILE`, `--trivy`
+(with `--trivy-scanners`, `--trivy-offline`, `--trivy-ignore-unfixed`,
+`--trivy-binary`, `--trivy-timeout`).
 
 ### Exit codes
 
@@ -182,17 +196,52 @@ ignores:
     expires: 2027-06-30
 ```
 
-### GitHub code scanning
+### Chart passport
+
+`-o markdown` writes what a reviewer needs before installing a chart: what it
+installs (and what is cluster-wide), every workload with its ServiceAccount,
+token and Pod Security level, Kubernetes API access per ServiceAccount in
+plain words, network exposure, images and whether they are pinned, Helm hooks,
+and the findings. Text from the chart is escaped, so a chart cannot inject
+markup into a PR comment.
+
+### Security diff
+
+`chartray diff` renders both versions with the same values and release
+settings and reports new and fixed findings, gained or lost API access,
+exposure changes, image changes, Pod Security level changes and added or
+removed objects. `--fail-on high` fails only on findings the new version
+adds. `--old-values` and `--new-values` add a values file to one side.
+
+### Trivy
+
+With `--trivy`, chartray runs the `trivy` CLI on every unique image of the
+chart and adds one finding per image (`TRIVY-VULN`, and `TRIVY-SECRET` with
+`--trivy-scanners vuln,secret`) with the counts, the worst vulnerabilities and
+the workloads that use the image. Secret values are never copied into the
+report. In CI, cache the Trivy database and use `--trivy-offline`. An image
+that cannot be scanned produces a warning, not a failure.
+
+### GitHub Action
 
 ```yaml
-- run: chartray scan ./charts/app -o sarif > chartray.sarif
-- uses: github/codeql-action/upload-sarif@v3
-  with:
-    sarif_file: chartray.sarif
+permissions:
+  contents: read
+  security-events: write
+steps:
+  - uses: actions/checkout@v4
+  - uses: Wamgleb/chartray@main   # pin to a release tag once one exists
+    with:
+      chart: charts/app
+      args: -f charts/app/values-prod.yaml
+      fail-on: high
+      upload-sarif: "true"
 ```
 
-File locations point to the template that produced each object when the
-chart is a directory in the repository.
+The action writes `chartray.sarif`, adds the passport to the job summary and
+fails on findings at or above `fail-on`. SARIF file locations point to the
+template that produced each object when the chart is a directory in the
+repository. See [`docs/ci`](docs/ci) for a full workflow and a GitLab CI job.
 
 ## How it works
 
@@ -219,11 +268,16 @@ load (dir, .tgz, repo, OCI)  →  render (Helm v4 SDK)  →  object graph  →  
 |-------|-------|
 | 0 ✅ | CLI skeleton, loader, render identical to `helm template`, finding model, table and JSON |
 | 1 ✅ | Object graph, Pod security checks, effective RBAC per workload, static network and Service checks, Pod Security Standards level, hooks and webhooks, SARIF, baseline and ignore files, custom CEL rules |
-| 2 | Chart passport (Markdown), `chartray diff` between chart versions, optional Trivy, GitHub Action → **v0.1** |
+| 2 ✅ | Chart passport (Markdown), `chartray diff` between chart versions, optional Trivy, GitHub Action, release pipeline → **v0.1** |
 | 3 | `chartray audit`: live release, three-way drift with noise filtering, HPA-aware replicas, `managedFields` attribution, EndpointSlice |
 | 4 | Image X-ray (config, layers, SUID, secrets, tools), image vs chart checks, provenance and cosign |
 | 5 | Values risk map, hardening values and post-renderer patches, subchart graph |
 | 6 | `chartray ports`: runtime listeners vs declared ports, attack paths (MITRE ATT&CK for Containers) |
+
+## Releases
+
+Pushing a `v*` tag runs GoReleaser and publishes binaries for Linux, macOS
+and Windows (amd64 and arm64) with checksums.
 
 ## Development
 
