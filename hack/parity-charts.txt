@@ -1,8 +1,10 @@
 # Charts used to check that 'chartray render' matches 'helm template' byte for byte.
 # Format: name | chart reference | --repo URL (or -) | extra flags for both tools
+# Charts that generate random values (randAlphaNum passwords) get them pinned,
+# otherwise two runs of the same tool differ too.
 ingress-nginx         | ingress-nginx                            | https://kubernetes.github.io/ingress-nginx          | -
 cert-manager-oci      | oci://quay.io/jetstack/charts/cert-manager | -                                                 | --set crds.enabled=true
 argo-cd               | argo-cd                                  | https://argoproj.github.io/argo-helm                | --include-crds
-kube-prometheus-stack | kube-prometheus-stack                    | https://prometheus-community.github.io/helm-charts  | --include-crds
-grafana               | grafana                                  | https://grafana.github.io/helm-charts               | -
+kube-prometheus-stack | kube-prometheus-stack                    | https://prometheus-community.github.io/helm-charts  | --include-crds --set grafana.adminPassword=parity
+grafana               | grafana                                  | https://grafana.github.io/helm-charts               | --set adminPassword=parity
 gitlab-runner         | gitlab-runner                            | https://charts.gitlab.io                            | -
