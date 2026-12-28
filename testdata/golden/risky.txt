@@ -1,0 +1,106 @@
+critical CR-POD-001  DaemonSet/prod/release-name-agent                  spec.template.spec.containers[0].securityContext.privileged
+         container agent: privileged: true
+critical CR-POD-002  DaemonSet/prod/release-name-agent                  spec.template.spec.volumes[0].hostPath.path
+         volume "root" mounts host path /
+critical CR-POD-006  DaemonSet/prod/release-name-agent                  spec.template.spec.containers[0].securityContext.capabilities.add
+         container agent adds SYS_ADMIN
+critical CR-RBAC-002 ClusterRoleBinding/release-name-ci                 subjects[0]#full-control
+         ServiceAccount ci/ci-deployer has full control (any verb on any resource): ClusterRoleBinding release-name-ci → ClusterRole cluster-admin, cluster-wide, allows * on *
+critical CR-RBAC-002 ClusterRoleBinding/release-name-everyone           subjects[0]
+         ClusterRole release-name-reader to Group system:authenticated; everyone in it can impersonate users, groups or service accounts
+critical CR-RBAC-004 ClusterRole/release-name-edit-secrets              metadata.labels
+         adds 1 rule(s) to built-in role(s) edit; holders has full control (any verb on any resource)
+high     CR-API-001  APIService/v1beta1.metrics.risky.example.com       spec.insecureSkipTLSVerify
+         API metrics.risky.example.com/v1beta1 is served by Service prod/release-name-operator without TLS verification
+high     CR-NET-003  Service/prod/release-name-agent                    spec.externalIPs
+         externalIPs 203.0.113.10 (can also intercept traffic to those addresses, CVE-2020-8554)
+high     CR-POD-004  DaemonSet/prod/release-name-agent                  spec.template.spec.containers[0].securityContext.runAsUser
+         container agent: runAsUser: 0
+high     CR-POD-007  DaemonSet/prod/release-name-agent                  spec.template.spec.containers[0].securityContext.capabilities.add
+         container agent adds NET_RAW
+high     CR-POD-020  DaemonSet/prod/release-name-agent                  spec.template.spec.hostNetwork
+         hostNetwork: true
+high     CR-POD-021  DaemonSet/prod/release-name-agent                  spec.template.spec.hostPID
+         hostPID: true
+high     CR-POD-022  DaemonSet/prod/release-name-agent                  spec.template.spec.hostIPC
+         hostIPC: true
+high     CR-RBAC-001 Deployment/prod/release-name-operator              spec.template.spec.serviceAccountName#create-workloads
+         can create or change workloads, and so run pods as other ServiceAccounts: ServiceAccount prod/release-name-operator, ClusterRoleBinding release-name-operator → ClusterRole release-name-operator, cluster-wide, allows create deployments
+high     CR-RBAC-001 Deployment/prod/release-name-operator              spec.template.spec.serviceAccountName#read-secrets
+         can read Secrets: ServiceAccount prod/release-name-operator, ClusterRoleBinding release-name-operator → ClusterRole release-name-operator, cluster-wide, allows get secrets
+high     CR-RBAC-001 Deployment/prod/release-name-worker                spec.template.spec.serviceAccountName#impersonate
+         can impersonate users, groups or service accounts: ServiceAccount prod/release-name-worker, RoleBinding release-name-worker-edit → ClusterRole edit, in namespace prod, allows impersonate serviceaccounts; the token is not automounted
+high     CR-WH-001   MutatingWebhookConfiguration/release-name          webhooks[0].rules
+         mutating webhook inject.risky.example.com can change every pod it sees (pods) in every namespace, including kube-system
+high     CR-WH-001   MutatingWebhookConfiguration/release-name          webhooks[1].rules#secrets
+         webhook secrets.risky.example.com receives Secret objects, including their data, on CREATE,UPDATE
+medium   CR-NET-001  Service/prod/release-name-dangling                 spec.selector
+         selector {app=nothing-here} matches no pod template in the chart
+medium   CR-NET-002  Service/prod/release-name-operator                 spec.ports[0].targetPort#Deployment/release-name-operator
+         named targetPort "web" does not exist in Deployment/release-name-operator
+medium   CR-NET-003  Service/prod/release-name-operator                 spec.type
+         NodePort on every node, ports 80/TCP, 8443/TCP
+medium   CR-NET-004  Ingress/prod/release-name                          spec.rules[0].http.paths[0].backend
+         Service "release-name-worker" has no port 8080
+medium   CR-NET-006  NetworkPolicy/prod/release-name-worker             spec.ingress[0].from[0]
+         ingress peer {} matches every pod in every namespace on 9090/TCP
+medium   CR-POD-002  DaemonSet/prod/release-name-agent                  spec.template.spec.volumes[1].hostPath.path
+         volume "logs" mounts host path /var/log
+medium   CR-POD-003  DaemonSet/prod/release-name-agent                  spec.template.spec.containers[0].securityContext.allowPrivilegeEscalation
+         container agent: allowPrivilegeEscalation is not false
+medium   CR-POD-003  Deployment/prod/release-name-operator              spec.template.spec.containers[0].securityContext.allowPrivilegeEscalation
+         container operator: allowPrivilegeEscalation is not false
+medium   CR-POD-005  Deployment/prod/release-name-operator              spec.template.spec.containers[0].securityContext.runAsNonRoot
+         container operator: no runAsNonRoot or runAsUser, the user comes from the image
+medium   CR-POD-010  DaemonSet/prod/release-name-agent                  spec.template.spec.containers[0].securityContext.seccompProfile.type
+         container agent: seccompProfile Unconfined
+medium   CR-POD-012  DaemonSet/prod/release-name-agent                  spec.template.spec.containers[0].securityContext.appArmorProfile
+         container agent runs without AppArmor
+medium   CR-POD-013  DaemonSet/prod/release-name-agent                  spec.template.spec.containers[0].ports
+         container agent binds host port 9100
+medium   CR-POD-014  DaemonSet/prod/release-name-agent                  spec.template.spec.containers[0].image
+         container agent uses image example/agent:latest
+medium   CR-POD-014  Deployment/prod/release-name-operator              spec.template.spec.containers[0].image
+         container operator uses image example/operator
+medium   CR-RBAC-003 ClusterRole/release-name-edit-secrets              rules[0]
+         wildcard in verbs, resources, apiGroups: * on * (*)
+medium   CR-WH-001   MutatingWebhookConfiguration/release-name          webhooks[1].clientConfig.url
+         webhook secrets.risky.example.com sends admission requests to an external URL (hooks.example.net)
+low      CR-NET-002  Service/prod/release-name-operator                 spec.ports[1].targetPort#Deployment/release-name-operator
+         targetPort 8443 is not a declared containerPort of Deployment/release-name-operator
+low      CR-NET-004  Ingress/prod/release-name                          spec.rules[0].http.paths[1].backend
+         backend Service "release-name-removed" is not part of the chart
+low      CR-NET-005  NetworkPolicy/prod/release-name-typo               spec.podSelector
+         podSelector matches no pod template in the chart, so the policy protects nothing it ships
+low      CR-NET-006  NetworkPolicy/prod/release-name-worker             spec.egress[0]
+         egress rule without "to" allows all destinations on all ports
+low      CR-POD-008  DaemonSet/prod/release-name-agent                  spec.template.spec.containers[0].securityContext.capabilities.drop
+         container agent does not drop ALL capabilities
+low      CR-POD-008  Deployment/prod/release-name-operator              spec.template.spec.containers[0].securityContext.capabilities.drop
+         container operator does not drop ALL capabilities
+low      CR-POD-009  DaemonSet/prod/release-name-agent                  spec.template.spec.containers[0].securityContext.readOnlyRootFilesystem
+         container agent: readOnlyRootFilesystem is not true
+low      CR-POD-009  Deployment/prod/release-name-operator              spec.template.spec.containers[0].securityContext.readOnlyRootFilesystem
+         container operator: readOnlyRootFilesystem is not true
+low      CR-POD-011  Deployment/prod/release-name-operator              spec.template.spec.containers[0].securityContext.seccompProfile
+         container operator has no seccomp profile
+low      CR-RBAC-001 Deployment/prod/release-name-worker                spec.template.spec.serviceAccountName#create-workloads
+         can create or change workloads, and so run pods as other ServiceAccounts: ServiceAccount prod/release-name-worker, RoleBinding release-name-worker-edit → ClusterRole edit, in namespace prod, allows create pods; the token is not automounted
+low      CR-RBAC-001 Deployment/prod/release-name-worker                spec.template.spec.serviceAccountName#exec
+         can exec into or attach to pods: ServiceAccount prod/release-name-worker, RoleBinding release-name-worker-edit → ClusterRole edit, in namespace prod, allows create pods/exec; the token is not automounted
+low      CR-RBAC-001 Deployment/prod/release-name-worker                spec.template.spec.serviceAccountName#read-secrets
+         can read Secrets: ServiceAccount prod/release-name-worker, RoleBinding release-name-worker-edit → ClusterRole edit, in namespace prod, allows get secrets; the token is not automounted
+low      CR-RBAC-003 ClusterRole/release-name-operator                  rules[2]
+         wildcard in apiGroups: get on configmaps (*)
+low      CR-WH-001   MutatingWebhookConfiguration/release-name          webhooks[0].failurePolicy
+         webhook inject.risky.example.com fails closed on all namespaces; if its Service is down, matching requests cluster-wide are rejected
+info     CR-NET-003  Service/prod/release-name-worker                   spec.type
+         internal LoadBalancer on ports 9090/TCP
+info     CR-NET-007  DaemonSet/prod/release-name-agent
+         selected by a Service but no NetworkPolicy in the chart applies to it; every pod in the cluster can reach it
+info     CR-NET-007  Deployment/prod/release-name-operator
+         selected by a Service but no NetworkPolicy in the chart applies to it; every pod in the cluster can reach it
+info     CR-POD-015  DaemonSet/prod/release-name-agent                  spec.template.spec.containers[0].image
+         container agent uses image example/agent:latest
+info     CR-POD-015  Deployment/prod/release-name-operator              spec.template.spec.containers[0].image
+         container operator uses image example/operator

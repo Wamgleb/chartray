@@ -1,0 +1,192 @@
+# Built-in single-object rules for pods and containers, in CEL.
+#
+# Variables:
+#   container  the container being checked (scope: container)
+#   pod        the pod spec of the workload
+#   podMeta    {labels, annotations} of the pod template
+#   object     the whole rendered object
+#
+# Fields that may be missing are read with optional syntax: x.?field.orValue(d).
+rules:
+  - id: CR-POD-001
+    title: Container runs privileged
+    severity: critical
+    scope: container
+    when: container.?securityContext.?privileged.orValue(false) == true
+    path: securityContext.privileged
+    evidence: '"container %s: privileged: true".format([container.?name.orValue("")])'
+    remediation: Remove privileged; grant only the capabilities the workload needs.
+
+  - id: CR-POD-003
+    title: Privilege escalation is not disabled
+    severity: medium
+    scope: container
+    when: container.?securityContext.?allowPrivilegeEscalation.orValue(true) != false
+    path: securityContext.allowPrivilegeEscalation
+    evidence: '"container %s: allowPrivilegeEscalation is not false".format([container.?name.orValue("")])'
+    remediation: Set securityContext.allowPrivilegeEscalation to false.
+
+  - id: CR-POD-004
+    title: Container runs as root (UID 0)
+    severity: high
+    scope: container
+    when: >-
+      container.?securityContext.?runAsUser.orValue(pod.?securityContext.?runAsUser.orValue(-1)) == 0
+    path: securityContext.runAsUser
+    evidence: '"container %s: runAsUser: 0".format([container.?name.orValue("")])'
+    remediation: Run as a non-zero UID and set runAsNonRoot to true.
+
+  - id: CR-POD-005
+    title: Container may run as root
+    description: >-
+      Neither runAsNonRoot nor a non-zero runAsUser is set, so the user comes
+      from the image. Many images run as root by default.
+    severity: medium
+    scope: container
+    when: >-
+      container.?securityContext.?runAsNonRoot.orValue(pod.?securityContext.?runAsNonRoot.orValue(false)) != true &&
+      container.?securityContext.?runAsUser.orValue(pod.?securityContext.?runAsUser.orValue(-1)) < 0
+    path: securityContext.runAsNonRoot
+    evidence: '"container %s: no runAsNonRoot or runAsUser, the user comes from the image".format([container.?name.orValue("")])'
+    remediation: Set runAsNonRoot to true and a non-zero runAsUser.
+
+  - id: CR-POD-006
+    title: Container adds a critical capability
+    severity: critical
+    scope: container
+    when: >-
+      container.?securityContext.?capabilities.?add.orValue([]).exists(c,
+        string(c).upperAscii().replace("CAP_", "") in ["SYS_ADMIN", "ALL", "SYS_MODULE", "SYS_RAWIO"])
+    path: securityContext.capabilities.add
+    evidence: >-
+      "container %s adds %s".format([container.?name.orValue(""),
+        container.?securityContext.?capabilities.?add.orValue([]).map(c, string(c)).filter(c,
+          c.upperAscii().replace("CAP_", "") in ["SYS_ADMIN", "ALL", "SYS_MODULE", "SYS_RAWIO"]).join(", ")])
+    remediation: Remove the capability; SYS_ADMIN, SYS_MODULE, SYS_RAWIO and ALL allow escaping to the node.
+
+  - id: CR-POD-007
+    title: Container adds a dangerous capability
+    severity: high
+    scope: container
+    when: >-
+      container.?securityContext.?capabilities.?add.orValue([]).exists(c,
+        string(c).upperAscii().replace("CAP_", "") in ["NET_ADMIN", "NET_RAW", "SYS_PTRACE", "BPF", "PERFMON",
+          "DAC_READ_SEARCH", "MAC_ADMIN", "MAC_OVERRIDE", "SYS_TIME", "SYS_BOOT"])
+    path: securityContext.capabilities.add
+    evidence: >-
+      "container %s adds %s".format([container.?name.orValue(""),
+        container.?securityContext.?capabilities.?add.orValue([]).map(c, string(c)).filter(c,
+          c.upperAscii().replace("CAP_", "") in ["NET_ADMIN", "NET_RAW", "SYS_PTRACE", "BPF", "PERFMON",
+            "DAC_READ_SEARCH", "MAC_ADMIN", "MAC_OVERRIDE", "SYS_TIME", "SYS_BOOT"]).join(", ")])
+    remediation: Remove the capability unless the workload is a node agent that needs it.
+
+  - id: CR-POD-008
+    title: Capabilities are not dropped
+    severity: low
+    scope: container
+    when: >-
+      !container.?securityContext.?capabilities.?drop.orValue([]).exists(c, string(c).upperAscii() == "ALL")
+    path: securityContext.capabilities.drop
+    evidence: '"container %s does not drop ALL capabilities".format([container.?name.orValue("")])'
+    remediation: Drop ALL capabilities and add back only the ones needed.
+
+  - id: CR-POD-009
+    title: Root filesystem is writable
+    severity: low
+    scope: container
+    when: container.?securityContext.?readOnlyRootFilesystem.orValue(false) != true
+    path: securityContext.readOnlyRootFilesystem
+    evidence: '"container %s: readOnlyRootFilesystem is not true".format([container.?name.orValue("")])'
+    remediation: Set readOnlyRootFilesystem to true and mount emptyDir volumes where the app writes.
+
+  - id: CR-POD-010
+    title: Seccomp is disabled
+    severity: medium
+    scope: container
+    when: >-
+      container.?securityContext.?seccompProfile.?type.orValue(pod.?securityContext.?seccompProfile.?type.orValue("")) == "Unconfined"
+    path: securityContext.seccompProfile.type
+    evidence: '"container %s: seccompProfile Unconfined".format([container.?name.orValue("")])'
+    remediation: Use the RuntimeDefault seccomp profile.
+
+  - id: CR-POD-011
+    title: No seccomp profile
+    severity: low
+    scope: container
+    when: >-
+      container.?securityContext.?seccompProfile.?type.orValue(pod.?securityContext.?seccompProfile.?type.orValue("")) == ""
+    path: securityContext.seccompProfile
+    evidence: '"container %s has no seccomp profile".format([container.?name.orValue("")])'
+    remediation: Set seccompProfile.type to RuntimeDefault on the pod.
+
+  - id: CR-POD-012
+    title: AppArmor is disabled
+    severity: medium
+    scope: container
+    when: >-
+      container.?securityContext.?appArmorProfile.?type.orValue(pod.?securityContext.?appArmorProfile.?type.orValue("")) == "Unconfined" ||
+      podMeta.annotations[?"container.apparmor.security.beta.kubernetes.io/" + container.?name.orValue("")].orValue("") == "unconfined"
+    path: securityContext.appArmorProfile
+    evidence: '"container %s runs without AppArmor".format([container.?name.orValue("")])'
+    remediation: Use the RuntimeDefault AppArmor profile.
+
+  - id: CR-POD-013
+    title: Container binds a host port
+    severity: medium
+    scope: container
+    when: container.?ports.orValue([]).exists(p, p.?hostPort.orValue(0) > 0)
+    path: ports
+    evidence: >-
+      "container %s binds host port %s".format([container.?name.orValue(""),
+        container.?ports.orValue([]).filter(p, p.?hostPort.orValue(0) > 0).map(p, string(int(p.hostPort))).join(", ")])
+    remediation: Expose the port through a Service instead of hostPort.
+
+  - id: CR-POD-014
+    title: Image uses the latest tag or no tag
+    severity: medium
+    category: image
+    scope: container
+    when: >-
+      !string(container.?image.orValue("")).contains("@") &&
+      (string(container.?image.orValue("")).endsWith(":latest") ||
+       !string(container.?image.orValue("")).split("/")[size(string(container.?image.orValue("")).split("/")) - 1].contains(":"))
+    path: image
+    evidence: '"container %s uses image %s".format([container.?name.orValue(""), string(container.?image.orValue(""))])'
+    remediation: Pin the image to a version tag and, better, to a digest.
+
+  - id: CR-POD-015
+    title: Image is not pinned by digest
+    severity: info
+    category: image
+    scope: container
+    when: '!string(container.?image.orValue("")).contains("@sha256:")'
+    path: image
+    evidence: '"container %s uses image %s".format([container.?name.orValue(""), string(container.?image.orValue(""))])'
+    remediation: Reference the image by digest so a re-pushed tag cannot change what runs.
+
+  - id: CR-POD-020
+    title: Pod uses the host network
+    severity: high
+    scope: pod
+    when: pod.?hostNetwork.orValue(false) == true
+    path: hostNetwork
+    evidence: '"hostNetwork: true"'
+    remediation: Remove hostNetwork; the pod sees and can bind every node interface.
+
+  - id: CR-POD-021
+    title: Pod shares the host PID namespace
+    severity: high
+    scope: pod
+    when: pod.?hostPID.orValue(false) == true
+    path: hostPID
+    evidence: '"hostPID: true"'
+    remediation: Remove hostPID; the pod can see and signal every process on the node.
+
+  - id: CR-POD-022
+    title: Pod shares the host IPC namespace
+    severity: high
+    scope: pod
+    when: pod.?hostIPC.orValue(false) == true
+    path: hostIPC
+    evidence: '"hostIPC: true"'
+    remediation: Remove hostIPC.

@@ -3,6 +3,8 @@
 package finding
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"sort"
 	"strings"
@@ -84,6 +86,8 @@ type Finding struct {
 	RuleID   string   `json:"ruleId"`
 	Title    string   `json:"title"`
 	Severity Severity `json:"severity"`
+	// Category groups rules: pod, rbac, network, webhook, ...
+	Category string   `json:"category,omitempty"`
 	Resource Resource `json:"resource"`
 	// Template is the chart template that produced the resource.
 	Template string `json:"template,omitempty"`
@@ -98,6 +102,17 @@ type Finding struct {
 	Remediation string `json:"remediation,omitempty"`
 	// Sources lists every engine that reported this finding.
 	Sources []Source `json:"sources"`
+	// Fingerprint identifies the finding across runs, for baselines and
+	// SARIF. It hashes the rule, the resource and the path, not the text.
+	Fingerprint string `json:"fingerprint"`
+}
+
+// ComputeFingerprint returns the stable identity of the finding.
+func (f Finding) ComputeFingerprint() string {
+	h := sha256.Sum256([]byte(strings.Join([]string{
+		f.RuleID, f.Resource.Kind, f.Resource.Namespace, f.Resource.Name, f.Path,
+	}, "\x00")))
+	return hex.EncodeToString(h[:8])
 }
 
 // Sort orders findings by severity (highest first), then rule, then resource.

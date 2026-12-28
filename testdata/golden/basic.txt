@@ -1,0 +1,50 @@
+medium   CR-POD-003  Deployment/apps/release-name-basic                 spec.template.spec.containers[0].securityContext.allowPrivilegeEscalation
+         container app: allowPrivilegeEscalation is not false
+medium   CR-POD-003  Deployment/apps/release-name-basic                 spec.template.spec.initContainers[0].securityContext.allowPrivilegeEscalation
+         container init: allowPrivilegeEscalation is not false
+medium   CR-POD-003  Job/apps/release-name-basic-migrate                spec.template.spec.containers[0].securityContext.allowPrivilegeEscalation
+         container migrate: allowPrivilegeEscalation is not false (Helm hook: [pre-install pre-upgrade])
+medium   CR-POD-003  Pod/apps/release-name-basic-test                   spec.containers[0].securityContext.allowPrivilegeEscalation
+         container wget: allowPrivilegeEscalation is not false (Helm hook: [test])
+medium   CR-POD-005  Deployment/apps/release-name-basic                 spec.template.spec.containers[0].securityContext.runAsNonRoot
+         container app: no runAsNonRoot or runAsUser, the user comes from the image
+medium   CR-POD-005  Deployment/apps/release-name-basic                 spec.template.spec.initContainers[0].securityContext.runAsNonRoot
+         container init: no runAsNonRoot or runAsUser, the user comes from the image
+medium   CR-POD-005  Job/apps/release-name-basic-migrate                spec.template.spec.containers[0].securityContext.runAsNonRoot
+         container migrate: no runAsNonRoot or runAsUser, the user comes from the image (Helm hook: [pre-install pre-upgrade])
+medium   CR-POD-005  Pod/apps/release-name-basic-test                   spec.containers[0].securityContext.runAsNonRoot
+         container wget: no runAsNonRoot or runAsUser, the user comes from the image (Helm hook: [test])
+low      CR-POD-008  Deployment/apps/release-name-basic                 spec.template.spec.containers[0].securityContext.capabilities.drop
+         container app does not drop ALL capabilities
+low      CR-POD-008  Deployment/apps/release-name-basic                 spec.template.spec.initContainers[0].securityContext.capabilities.drop
+         container init does not drop ALL capabilities
+low      CR-POD-008  Job/apps/release-name-basic-migrate                spec.template.spec.containers[0].securityContext.capabilities.drop
+         container migrate does not drop ALL capabilities (Helm hook: [pre-install pre-upgrade])
+low      CR-POD-008  Pod/apps/release-name-basic-test                   spec.containers[0].securityContext.capabilities.drop
+         container wget does not drop ALL capabilities (Helm hook: [test])
+low      CR-POD-009  Deployment/apps/release-name-basic                 spec.template.spec.containers[0].securityContext.readOnlyRootFilesystem
+         container app: readOnlyRootFilesystem is not true
+low      CR-POD-009  Deployment/apps/release-name-basic                 spec.template.spec.initContainers[0].securityContext.readOnlyRootFilesystem
+         container init: readOnlyRootFilesystem is not true
+low      CR-POD-009  Job/apps/release-name-basic-migrate                spec.template.spec.containers[0].securityContext.readOnlyRootFilesystem
+         container migrate: readOnlyRootFilesystem is not true (Helm hook: [pre-install pre-upgrade])
+low      CR-POD-009  Pod/apps/release-name-basic-test                   spec.containers[0].securityContext.readOnlyRootFilesystem
+         container wget: readOnlyRootFilesystem is not true (Helm hook: [test])
+low      CR-POD-011  Deployment/apps/release-name-basic                 spec.template.spec.containers[0].securityContext.seccompProfile
+         container app has no seccomp profile
+low      CR-POD-011  Deployment/apps/release-name-basic                 spec.template.spec.initContainers[0].securityContext.seccompProfile
+         container init has no seccomp profile
+low      CR-POD-011  Job/apps/release-name-basic-migrate                spec.template.spec.containers[0].securityContext.seccompProfile
+         container migrate has no seccomp profile (Helm hook: [pre-install pre-upgrade])
+low      CR-POD-011  Pod/apps/release-name-basic-test                   spec.containers[0].securityContext.seccompProfile
+         container wget has no seccomp profile (Helm hook: [test])
+info     CR-NET-007  Deployment/apps/release-name-basic
+         selected by a Service but no NetworkPolicy in the chart applies to it; every pod in the cluster can reach it
+info     CR-POD-015  Deployment/apps/release-name-basic                 spec.template.spec.containers[0].image
+         container app uses image nginx:1.27
+info     CR-POD-015  Deployment/apps/release-name-basic                 spec.template.spec.initContainers[0].image
+         container init uses image busybox:1.36
+info     CR-POD-015  Job/apps/release-name-basic-migrate                spec.template.spec.containers[0].image
+         container migrate uses image busybox:1.36 (Helm hook: [pre-install pre-upgrade])
+info     CR-POD-015  Pod/apps/release-name-basic-test                   spec.containers[0].image
+         container wget uses image busybox:1.36 (Helm hook: [test])

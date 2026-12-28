@@ -1,3 +1,4 @@
 # Local test charts, checked with the real helm binary (not the test build).
 basic  | testdata/charts/basic  | - | --include-crds
 parent | testdata/charts/parent | - | --set redis.nodeAgent=true
+risky  | testdata/charts/risky  | - | -

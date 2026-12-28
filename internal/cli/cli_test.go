@@ -3,9 +3,11 @@ package cli
 import (
 	"bytes"
 	"encoding/json"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Wamgleb/chartray/pkg/report"
 )
@@ -33,13 +35,20 @@ func run(t *testing.T, args ...string) (string, string, int) {
 	return out.String(), errOut.String(), ExitCode(err)
 }
 
-func TestScanCleanChart(t *testing.T) {
-	out, _, code := run(t, "scan", basicChart, "--fail-on", "low")
+func TestScanTable(t *testing.T) {
+	out, _, code := run(t, "scan", basicChart, "-n", "apps")
 	if code != ExitOK {
 		t.Fatalf("exit = %d, out:\n%s", code, out)
 	}
-	if !strings.Contains(out, "No findings.") || !strings.Contains(out, "Chart:   basic 0.1.0") {
-		t.Errorf("unexpected table:\n%s", out)
+	for _, want := range []string{"Chart:   basic 0.1.0", "WORKLOADS", "Deployment/release-name-basic", "PSS", "CR-POD-005"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("table misses %q:\n%s", want, out)
+		}
+	}
+	// --min-severity hides lower findings from the output.
+	out, _, _ = run(t, "scan", basicChart, "--min-severity", "medium")
+	if strings.Contains(out, "CR-POD-009") || !strings.Contains(out, "CR-POD-005") {
+		t.Errorf("--min-severity medium:\n%s", out)
 	}
 }
 
@@ -48,7 +57,7 @@ func TestScanFailOn(t *testing.T) {
 	if code != ExitPolicy {
 		t.Fatalf("exit = %d, stderr: %s", code, errOut)
 	}
-	for _, want := range []string{"CR-POD-001", "CR-POD-002", "CRITICAL"} {
+	for _, want := range []string{"CR-POD-001", "CR-POD-002", "CRITICAL", "EXPOSED OUTSIDE THE CLUSTER", "LoadBalancer"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("table misses %q:\n%s", want, out)
 		}
@@ -56,6 +65,10 @@ func TestScanFailOn(t *testing.T) {
 	// Without --fail-on findings do not change the exit code.
 	if _, _, code := run(t, "scan", basicChart, "-f", riskyVals); code != ExitOK {
 		t.Errorf("exit without --fail-on = %d", code)
+	}
+	// The default chart has no high findings.
+	if _, _, code := run(t, "scan", basicChart, "--fail-on", "high"); code != ExitOK {
+		t.Errorf("default values with --fail-on high: exit %d", code)
 	}
 }
 
@@ -71,8 +84,11 @@ func TestScanJSON(t *testing.T) {
 	if rep.SchemaVersion != report.SchemaVersion || rep.Chart.Name != "basic" || rep.Render.Namespace != "apps" {
 		t.Errorf("header = %+v / %+v / %+v", rep.SchemaVersion, rep.Chart, rep.Render)
 	}
-	if len(rep.Findings) != 2 || rep.Summary.Findings["critical"] != 2 {
-		t.Errorf("findings = %+v", rep.Findings)
+	if rep.Summary.Findings["critical"] != 2 || len(rep.Findings) < 2 {
+		t.Errorf("findings = %+v", rep.Summary.Findings)
+	}
+	if len(rep.Workloads) != 3 || len(rep.Exposure) != 1 || rep.Exposure[0].Type != "LoadBalancer" {
+		t.Errorf("workloads = %+v exposure = %+v", rep.Workloads, rep.Exposure)
 	}
 	if rep.Summary.Objects != len(rep.Objects) || rep.Summary.ByKind["Deployment"] != 1 {
 		t.Errorf("summary = %+v", rep.Summary)
@@ -80,7 +96,7 @@ func TestScanJSON(t *testing.T) {
 }
 
 func TestScanNeverPrintsSecretValues(t *testing.T) {
-	for _, format := range []string{"table", "json"} {
+	for _, format := range []string{"table", "json", "sarif"} {
 		out, _, _ := run(t, "scan", basicChart, "-f", riskyVals, "-o", format)
 		if strings.Contains(out, "s3cr3t-value") {
 			t.Errorf("%s output leaks a Secret value", format)
@@ -102,6 +118,11 @@ func TestBadInput(t *testing.T) {
 	cases := [][]string{
 		{"scan", "./no-such-chart"},
 		{"scan", basicChart, "-o", "xml"},
+		{"scan", basicChart, "--min-severity", "urgent"},
+		{"scan", basicChart, "--baseline", "./no-such-baseline.json"},
+		{"scan", basicChart, "--ignore-file", "./no-such-ignore.yaml"},
+		{"scan", basicChart, "--rules", "./no-such-rules.yaml"},
+		{"rules", "-o", "xml"},
 		{"scan", basicChart, "--fail-on", "urgent"},
 		{"scan", basicChart, "--kube-version", "1.10.0"},
 		{"scan"},
@@ -117,5 +138,95 @@ func TestVersion(t *testing.T) {
 	out, _, code := run(t, "version")
 	if code != ExitOK || !strings.HasPrefix(out, "chartray ") {
 		t.Errorf("version output %q, exit %d", out, code)
+	}
+}
+
+var riskyChart = filepath.Join("..", "..", "testdata", "charts", "risky")
+
+func TestScanSARIF(t *testing.T) {
+	out, errOut, code := run(t, "scan", riskyChart, "-o", "sarif")
+	if code != ExitOK {
+		t.Fatalf("exit = %d: %s", code, errOut)
+	}
+	var log struct {
+		Version string `json:"version"`
+		Runs    []struct {
+			Tool struct {
+				Driver struct {
+					Rules []struct {
+						ID string `json:"id"`
+					} `json:"rules"`
+				} `json:"driver"`
+			} `json:"tool"`
+			Results []struct {
+				RuleID    string `json:"ruleId"`
+				Level     string `json:"level"`
+				Locations []struct {
+					PhysicalLocation struct {
+						ArtifactLocation struct {
+							URI string `json:"uri"`
+						} `json:"artifactLocation"`
+					} `json:"physicalLocation"`
+				} `json:"locations"`
+				PartialFingerprints map[string]string `json:"partialFingerprints"`
+			} `json:"results"`
+		} `json:"runs"`
+	}
+	if err := json.Unmarshal([]byte(out), &log); err != nil {
+		t.Fatalf("invalid SARIF JSON: %v", err)
+	}
+	if log.Version != "2.1.0" || len(log.Runs) != 1 || len(log.Runs[0].Results) == 0 || len(log.Runs[0].Tool.Driver.Rules) < 30 {
+		t.Fatalf("unexpected SARIF: version=%s runs=%d", log.Version, len(log.Runs))
+	}
+	r := log.Runs[0].Results[0]
+	if r.Level != "error" || r.PartialFingerprints["chartray/v1"] == "" {
+		t.Errorf("first result = %+v", r)
+	}
+	uri := r.Locations[0].PhysicalLocation.ArtifactLocation.URI
+	if !strings.HasPrefix(uri, "../../testdata/charts/risky/templates/") {
+		t.Errorf("uri = %q, want a path relative to the working directory", uri)
+	}
+}
+
+func TestBaselineAndIgnore(t *testing.T) {
+	dir := t.TempDir()
+	base := filepath.Join(dir, "baseline.json")
+	if _, errOut, code := run(t, "scan", riskyChart, "--write-baseline", base, "-o", "json"); code != ExitOK || !strings.Contains(errOut, "wrote") {
+		t.Fatalf("write baseline: exit %d, %s", code, errOut)
+	}
+	out, errOut, code := run(t, "scan", riskyChart, "--baseline", base, "--fail-on", "low", "-o", "json")
+	if code != ExitOK {
+		t.Fatalf("with baseline: exit %d, %s", code, errOut)
+	}
+	var rep report.Report
+	if err := json.Unmarshal([]byte(out), &rep); err != nil {
+		t.Fatal(err)
+	}
+	if len(rep.Findings) != 0 || rep.Summary.Suppressed == 0 || rep.Suppressed[0].By != "baseline" {
+		t.Errorf("findings=%d suppressed=%d", len(rep.Findings), rep.Summary.Suppressed)
+	}
+
+	ign := filepath.Join(dir, "ignore.yaml")
+	body := "ignores:\n  - rule: CR-POD-*\n    reason: node agent\n    expires: 2027-02-01\n  - rule: CR-NET-*\n    reason: old\n    expires: 2026-01-01\n"
+	if err := os.WriteFile(ign, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	now = func() time.Time { return time.Date(2026, 12, 28, 0, 0, 0, 0, time.UTC) }
+	defer func() { now = time.Now }()
+	out, _, _ = run(t, "scan", riskyChart, "--ignore-file", ign)
+	if strings.Contains(out, "CR-POD-001") || !strings.Contains(out, "CR-RBAC-001") || !strings.Contains(out, "Warning: ignore for CR-NET-* expired on 2026-01-01") {
+		t.Errorf("ignore file not applied:\n%s", out)
+	}
+}
+
+func TestRulesCommand(t *testing.T) {
+	out, _, code := run(t, "rules")
+	if code != ExitOK || !strings.Contains(out, "CR-RBAC-001") || !strings.Contains(out, "CR-POD-001") {
+		t.Errorf("rules output:\n%s", out)
+	}
+	out, _, code = run(t, "rules", "-o", "json")
+	var rules []map[string]any
+	if code != ExitOK || json.Unmarshal([]byte(out), &rules) != nil || len(rules) < 30 {
+		t.Errorf("rules json: %d rules", len(rules))
 	}
 }

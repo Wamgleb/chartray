@@ -1,0 +1,5 @@
+apiVersion: v2
+name: risky
+description: Deliberately insecure chart that triggers every chartray rule
+version: 0.1.0
+appVersion: "0.1.0"
