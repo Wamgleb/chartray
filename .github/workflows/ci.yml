@@ -1,0 +1,56 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: gofmt
+        run: |
+          unformatted=$(gofmt -l .)
+          if [ -n "$unformatted" ]; then
+            echo "These files need gofmt:"; echo "$unformatted"; exit 1
+          fi
+      - name: go vet
+        run: go vet ./...
+      - name: go test
+        run: go test -race -count=1 ./...
+      - name: build
+        run: go build -o bin/chartray ./cmd/chartray
+
+  parity:
+    # Renders popular public charts with helm and chartray and fails when the
+    # outputs differ by a single byte.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: build helm (same SDK version as chartray) and chartray
+        run: |
+          go build -o bin/helm helm.sh/helm/v4/cmd/helm
+          go build -o bin/chartray ./cmd/chartray
+          bin/helm version
+      - name: parity on test charts
+        run: hack/parity.sh bin/helm bin/chartray hack/parity-local.txt out/local
+      - name: parity on public charts
+        run: hack/parity.sh bin/helm bin/chartray hack/parity-charts.txt out/public
+      - name: keep outputs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: parity-outputs
+          path: out/
+          retention-days: 7

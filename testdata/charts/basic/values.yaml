@@ -1,0 +1,13 @@
+image:
+  repository: nginx
+  tag: "1.27"
+replicaCount: 2
+privileged: false
+dockerSocket: false
+service:
+  type: ClusterIP
+  port: 80
+secret:
+  password: s3cr3t-value
+pdb:
+  enabled: true
