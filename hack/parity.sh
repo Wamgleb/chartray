@@ -59,6 +59,8 @@ while IFS='|' read -r name ref repo extra; do
   if ! "$chartray_bin" scan "$chart" --release-name "$release" -n "$namespace" "${flags[@]}" -o json >"$work/$name.report.json"; then
     echo "FAIL $name: chartray scan failed"
     failed=$((failed + 1))
+  elif command -v jq >/dev/null; then
+    jq -r --arg n "$name" '"     \($n) findings: " + ([.summary.findings | to_entries[] | select(.value > 0) | "\(.key) \(.value)"] | join(", "))' "$work/$name.report.json"
   fi
 done <"$list"
 
