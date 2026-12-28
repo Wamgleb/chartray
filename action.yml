@@ -87,6 +87,9 @@ runs:
         MARKDOWN: ${{ inputs.markdown-file }}
         SUMMARY: ${{ inputs.job-summary }}
       run: |
+        # GitHub runs bash with -e; keep going after a non-zero scan so the
+        # outputs and the summary are written, and fail in the last step.
+        set +e
         set -uo pipefail
         read -r -a extra <<< "$ARGS"
         chartray version
