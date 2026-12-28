@@ -19,14 +19,15 @@ It is built for two jobs at once:
 - **Pentest and review recon**: a readable report of the attack surface of a
   chart or an installed release.
 
-> **Status: pre-alpha (stage 2, heading for v0.1).** Static analysis works:
+> **Status: pre-alpha (stage 3).** Static analysis works:
 > rendering identical to `helm template`, an object graph of the chart, 31
 > rules (pod security, effective RBAC per workload, Services, Ingress and
 > NetworkPolicy wiring, external exposure, admission webhooks), the Pod
 > Security Standards level of every workload, a Markdown chart passport,
 > security diff between chart versions, optional Trivy image scanning, and a
-> GitHub Action. The live cluster audit, image X-ray and runtime checks are
-> still to come. Interfaces will change.
+> GitHub Action. `chartray audit` checks an installed release in a live
+> cluster for drift and exposure. Image X-ray and runtime checks are still to
+> come. Interfaces will change.
 
 ## Install
 
@@ -73,6 +74,12 @@ chartray diff ./chart-v1 ./chart-v2 -f values.yaml -o markdown
 
 # Add image vulnerabilities and embedded secrets from Trivy
 chartray scan ./mychart --trivy --trivy-scanners vuln,secret
+
+# Audit an installed release: drift, live exposure, namespace policies
+chartray audit my-release -n prod
+
+# Compare with the chart you are about to deploy as well
+chartray audit my-release -n prod --chart ./mychart -f values-prod.yaml
 
 # List the rules
 chartray rules
@@ -243,6 +250,35 @@ fails on findings at or above `fail-on`. SARIF file locations point to the
 template that produced each object when the chart is a directory in the
 repository. See [`docs/ci`](docs/ci) for a full workflow and a GitLab CI job.
 
+### Live audit
+
+`chartray audit RELEASE` reads a Helm release from the cluster (the release
+Secret Helm keeps in its namespace) and compares three things:
+
+1. the chart and values you give with `--chart` (optional),
+2. the manifest Helm recorded for the release,
+3. the live objects in the cluster.
+
+Drift only counts fields the chart sets, so defaults filled in by the API
+server or admission controllers are not reported. Each change names the field
+manager that owns it in `managedFields` (for example `kubectl-edit` or an
+operator), and changes owned only by Helm are reported as info. Replicas
+under a HorizontalPodAutoscaler are not drift unless they fall outside the
+HPA range. Values of Secrets and environment variables are never printed.
+
+It also runs every static rule against the live objects and adds live checks:
+Services with no ready endpoints, endpoints that point at pods outside the
+release, namespace `pod-security.kubernetes.io` labels that the workloads
+would violate, and LoadBalancer addresses. Roles that the release binds but
+does not ship are read from the cluster, so effective RBAC is complete.
+
+`chartray audit` is read only. It needs `get` and `list` on the release's
+objects and on the Helm release Secrets, `get` on namespaces and on the
+ClusterRoles and Roles the release binds, `get` on Pods and ReplicaSets, and
+`list` on EndpointSlices and HorizontalPodAutoscalers in the namespace. The built-in
+`view` ClusterRole does not cover Secrets, so either add a Role for Secrets
+with the label `owner=helm` or run it with your own credentials.
+
 ## How it works
 
 ```
@@ -269,7 +305,7 @@ load (dir, .tgz, repo, OCI)  →  render (Helm v4 SDK)  →  object graph  →  
 | 0 ✅ | CLI skeleton, loader, render identical to `helm template`, finding model, table and JSON |
 | 1 ✅ | Object graph, Pod security checks, effective RBAC per workload, static network and Service checks, Pod Security Standards level, hooks and webhooks, SARIF, baseline and ignore files, custom CEL rules |
 | 2 ✅ | Chart passport (Markdown), `chartray diff` between chart versions, optional Trivy, GitHub Action, release pipeline → **v0.1** |
-| 3 | `chartray audit`: live release, three-way drift with noise filtering, HPA-aware replicas, `managedFields` attribution, EndpointSlice |
+| 3 ✅ | `chartray audit`: live release, three-way drift with noise filtering, HPA-aware replicas, `managedFields` attribution, EndpointSlice |
 | 4 | Image X-ray (config, layers, SUID, secrets, tools), image vs chart checks, provenance and cosign |
 | 5 | Values risk map, hardening values and post-renderer patches, subchart graph |
 | 6 | `chartray ports`: runtime listeners vs declared ports, attack paths (MITRE ATT&CK for Containers) |
