@@ -61,6 +61,10 @@ while IFS='|' read -r name ref repo extra; do
     failed=$((failed + 1))
   elif command -v jq >/dev/null; then
     jq -r --arg n "$name" '"     \($n) findings: " + ([.summary.findings | to_entries[] | select(.value > 0) | "\(.key) \(.value)"] | join(", "))' "$work/$name.report.json"
+    if ! jq -e '[.findings[].fingerprint] | length == (unique | length)' "$work/$name.report.json" >/dev/null; then
+      echo "FAIL $name: duplicate finding fingerprints"
+      failed=$((failed + 1))
+    fi
     jq -r '.findings[] | select(.severity == "critical" or .severity == "high") | "       \(.severity) \(.ruleId) \(.resource.kind)/\(.resource.name): \(.evidence)"' "$work/$name.report.json"
   fi
 done <"$list"

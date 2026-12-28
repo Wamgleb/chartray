@@ -318,7 +318,26 @@ func (r rbacWorkloadRule) Check(g *graph.Graph) []finding.Finding {
 		sa := graph.ServiceAccountName(t)
 		ns := g.NamespaceOf(w)
 		automount := g.AutomountToken(w)
+		// One finding per capability: the strongest grant, and a count of
+		// the other bindings that give the same capability.
+		best := map[string]Hit{}
+		others := map[string]int{}
+		var order []string
 		for _, h := range Capabilities(GrantsFor(g, ns, sa)) {
+			cur, seen := best[h.Cap]
+			switch {
+			case !seen:
+				best[h.Cap] = h
+				order = append(order, h.Cap)
+			case h.Sev > cur.Sev:
+				best[h.Cap] = h
+				others[h.Cap]++
+			default:
+				others[h.Cap]++
+			}
+		}
+		for _, c := range order {
+			h := best[c]
 			sev := h.Sev
 			tokenNote := ""
 			if !automount {
@@ -327,9 +346,13 @@ func (r rbacWorkloadRule) Check(g *graph.Graph) []finding.Finding {
 					sev--
 				}
 			}
+			also := ""
+			if n := others[c]; n > 0 {
+				also = fmt.Sprintf(" (and through %d more binding(s))", n)
+			}
 			f := newFinding(m, g, w, sev, t.SpecPath+".serviceAccountName",
-				fmt.Sprintf("%s: ServiceAccount %s/%s, %s, allows %s%s%s",
-					h.Title, ns, sa, h.Grant.Via(g), h.Allows(), tokenNote, hookNote(g, w)),
+				fmt.Sprintf("%s: ServiceAccount %s/%s, %s, allows %s%s%s%s",
+					h.Title, ns, sa, h.Grant.Via(g), h.Allows(), also, tokenNote, hookNote(g, w)),
 				"Grant the ServiceAccount only the verbs and resources it needs, in its own namespace, with resourceNames where possible.")
 			f.Path = fmt.Sprintf("%s.serviceAccountName#%s", t.SpecPath, h.Cap)
 			out = append(out, f)

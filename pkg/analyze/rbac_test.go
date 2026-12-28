@@ -1,9 +1,14 @@
 package analyze
 
 import (
+	"strings"
 	"testing"
 
+	"sigs.k8s.io/yaml"
+
 	"github.com/Wamgleb/chartray/pkg/finding"
+	"github.com/Wamgleb/chartray/pkg/graph"
+	"github.com/Wamgleb/chartray/pkg/render"
 )
 
 func TestPolicyRuleAllows(t *testing.T) {
@@ -54,5 +59,33 @@ func TestClassifyHostPath(t *testing.T) {
 		if got := classifyHostPath(path); got != want {
 			t.Errorf("%s: got %v, want %v", path, got, want)
 		}
+	}
+}
+
+func TestWorkloadRBACDeduplicates(t *testing.T) {
+	docs := []string{
+		`{kind: Deployment, metadata: {name: op}, spec: {template: {spec: {serviceAccountName: op, containers: [{name: c}]}}}}`,
+		`{kind: ServiceAccount, metadata: {name: op}}`,
+		`{kind: ClusterRole, metadata: {name: a}, rules: [{apiGroups: [""], resources: [secrets], verbs: [get]}]}`,
+		`{kind: Role, metadata: {name: b}, rules: [{apiGroups: [""], resources: [secrets], verbs: [list]}]}`,
+		`{kind: ClusterRoleBinding, metadata: {name: a}, roleRef: {kind: ClusterRole, name: a}, subjects: [{kind: ServiceAccount, name: op, namespace: ns}]}`,
+		`{kind: RoleBinding, metadata: {name: b}, roleRef: {kind: Role, name: b}, subjects: [{kind: ServiceAccount, name: op}]}`,
+	}
+	var objs []render.Object
+	for _, d := range docs {
+		var raw map[string]any
+		if err := yaml.Unmarshal([]byte(d), &raw); err != nil {
+			t.Fatal(err)
+		}
+		md := raw["metadata"].(map[string]any)
+		objs = append(objs, render.Object{Kind: raw["kind"].(string), Name: md["name"].(string), Raw: raw})
+	}
+	g := graph.Build(objs, "ns")
+	fs := rbacWorkloadRule{}.Check(g)
+	if len(fs) != 1 {
+		t.Fatalf("findings = %+v", fs)
+	}
+	if fs[0].Severity != finding.SeverityHigh || !strings.Contains(fs[0].Evidence, "ClusterRoleBinding a") || !strings.Contains(fs[0].Evidence, "1 more binding") {
+		t.Errorf("finding = %+v", fs[0])
 	}
 }
