@@ -1,0 +1,18 @@
+# A file with several documents and a comment-only document.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "basic.fullname" . }}-a
+data:
+  ns: {{ .Release.Namespace }}
+  upgrade: {{ .Release.IsUpgrade | quote }}
+---
+# only a comment here
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "basic.fullname" . }}-b
+  namespace: other
+data:
+  kube: {{ .Capabilities.KubeVersion.Version | quote }}

@@ -1,0 +1,31 @@
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ .Release.Name }}-redis
+  labels:
+    team: {{ .Values.global.team }}
+spec:
+  serviceName: {{ .Release.Name }}-redis
+  selector:
+    matchLabels:
+      app: redis
+  template:
+    metadata:
+      labels:
+        app: redis
+    spec:
+      containers:
+        - name: redis
+          image: redis:7
+      {{- if .Values.nodeAgent }}
+      volumes:
+        - name: root
+          hostPath:
+            path: /
+        - name: logs
+          hostPath:
+            path: /var/log/pods
+        - name: data
+          hostPath:
+            path: /srv/data
+      {{- end }}
